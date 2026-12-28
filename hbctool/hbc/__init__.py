@@ -1,47 +1,34 @@
-
-from hbctool.util import *
-from hbctool.hbc.hbc85 import HBC85
-from hbctool.hbc.hbc84 import HBC84
-from hbctool.hbc.hbc76 import HBC76
-from hbctool.hbc.hbc74 import HBC74
-from hbctool.hbc.hbc62 import HBC62
-from hbctool.hbc.hbc59 import HBC59
-import json
+from hbctool.util import BitReader, BitWriter, read
+from .definition import HBCError, load_definition
+from .hbc import HBC
 
 MAGIC = 2240826417119764422
 INIT_HEADER = {
     "magic": ["uint", 64, 1],
     "version": ["uint", 32, 1]
 }
-BYTECODE_ALIGNMENT = 4
 
-HBC = {
-    85: HBC85,
-    84: HBC84,
-    76: HBC76,
-    74: HBC74,
-    62: HBC62,
-    59: HBC59
-}
+def _definition(magic, version):
+    if magic != MAGIC:
+        raise HBCError(f"The magic ({hex(magic)}) is invalid. (must be {hex(MAGIC)})")
+    return load_definition(version)
 
 def load(f):
     f = BitReader(f)
-    magic = read(f, INIT_HEADER["magic"])
-    version = read(f, INIT_HEADER["version"])
-    f.seek(0)
-    assert magic == MAGIC, f"The magic ({hex(magic)}) is invalid. (must be {hex(MAGIC)})"
-    assert version in HBC, f"The HBC version ({version}) is not supported."
-
-    return HBC[version](f)
+    try:
+        magic = read(f, INIT_HEADER["magic"])
+        version = read(f, INIT_HEADER["version"])
+        f.seek(0)
+        return HBC(_definition(magic, version), f)
+    except EOFError as error:
+        raise HBCError(str(error))
 
 def loado(obj):
-    magic = obj["header"]["magic"]
     version = obj["header"]["version"]
-
-    assert magic == MAGIC, f"The magic ({hex(magic)}) is invalid. (must be {hex(MAGIC)})"
-    assert version in HBC, f"The HBC version ({version}) is not supported."
-
-    hbc = HBC[version]()
+    # The version becomes part of a file name
+    if type(version) is not int:
+        raise HBCError(f"The HBC version ({version!r}) must be a number.")
+    hbc = HBC(_definition(obj["header"]["magic"], version))
     hbc.setObj(obj)
     return hbc
 
