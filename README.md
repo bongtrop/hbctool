@@ -64,33 +64,60 @@ Examples:
 
 ## Support
 
-hbctool currently supports the following Hermes Bytecode version:
+hbctool supports Hermes Bytecode versions 51 and 58 to 100.
 
-- [Hermes Bytecode version 59](/hbctool/hbc/hbc59/)
-- [Hermes Bytecode version 62](/hbctool/hbc/hbc62/)
-- [Hermes Bytecode version 74](/hbctool/hbc/hbc74/)
-- [Hermes Bytecode version 76](/hbctool/hbc/hbc76/)
+| Status | Versions |
+|---|---|
+| Tested against the official Hermes compiler | 59, 60, 62, 71, 74, 76, 83, 84, 85, 89, 90, 94, 96, 98, 99 |
+| Generated from the Hermes source, untested | 51, 58, 61, 63 to 70, 72, 73, 75, 77 to 82, 86 to 88, 91 to 93, 95, 97, 100 |
+
+hbctool prints a warning when it uses an untested version. Version 100 has no Hermes release yet, so its format may still change.
+
+Hermes sometimes changes the format during development without changing the version number. hbctool follows the released format, so a file from a development build may fail with an error.
+
+### My version is not supported yet
+
+Generate the missing definition from the Hermes source, then run hbctool again:
+
+```
+python -m hbctool.update_definitions
+```
+
+This needs git and access to GitHub, and it writes into the installed hbctool package. If Hermes has added something the script does not recognize, it names the problem and skips that version.
+
+The [guide to adding a version](/docs/new-version.md) covers each step, including how to test the result and fix what the script reports.
+
+### Limits when editing
+
+- **Length:** an edited string or function can be shorter than the original, but not longer. Text in a string with `isUTF16` set is written as hex.
+- **Shared strings:** Hermes stores overlapping strings once, so an edit to `hello` can also change `hello world`. hbctool lists the other strings that changed, and stops if two edits conflict.
+- **Shared functions:** Hermes also stores identical functions once. An edit to one changes the others, and hbctool lists them.
+- **Property names:** hbctool does not update the stored hash of an identifier. If you rename a property, code that builds its name at runtime may not find it.
+
+### Upgrading from 0.1.5
+
+- Disassemble version 84 and 85 files again. Older releases misread their headers, and used the wrong instructions for version 84.
+- `hbctool.hbc.HBC` replaces the per-version classes such as `hbctool.hbc.hbc85.HBC85`.
 
 ## Contribution
 
 Feel free to create an issue or submit the merge request. Anyway you want to contribute this project. I'm very happy about it.
 
-However, please run the unit test before submiting the pull request.
+However, please run the unit test before submitting the pull request.
 
 ```
-cd hbctool
-python test.py
+python -m unittest discover -t . -s tests
 ```
+
+To add a new Hermes version, follow the [guide](/docs/new-version.md#contribute-a-new-version).
 
 I use poetry to build this tool. To build it yourself, simply execute:
 
 1. `poetry install`
 2. `poetry build`
-4. `pip install --force-reinstall dist/hbctool-<VERSION>-py3-none-any.whl`
+3. `pip install --force-reinstall dist/hbctool-<VERSION>-py3-none-any.whl`
 
 ## Next Step
 
-- Add the other Hermes bytecode versions
-- Create a class abstraction
 - Support overflow patching
 - Do all TODO, NOTE, FIXME in source code
