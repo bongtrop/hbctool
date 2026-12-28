@@ -24,8 +24,16 @@ Examples:
     hbctool disasm index.android.bundle test_hasm
     hbctool asm test_hasm index.android.bundle
 """
+import io
+import sys
+
 from docopt import docopt
 from hbctool import metadata, hbc, hasm
+
+def warn_untested(hbco):
+    if not hbco.definition["tested"]:
+        print(f"[!] HBC version {hbco.getVersion()} is supported from its generated definition, "
+              "but has not been tested with a real file.", file=sys.stderr)
 
 def disasm(hbcfile, hasmpath):
     print(f"[*] Disassemble '{hbcfile}' to '{hasmpath}' path")
@@ -37,6 +45,7 @@ def disasm(hbcfile, hasmpath):
     sourceHash = bytes(header["sourceHash"]).hex()
     version = header["version"]
     print(f"[*] Hermes Bytecode [ Source Hash: {sourceHash}, HBC Version: {version} ]")
+    warn_untested(hbco)
 
     hasm.dump(hbco, hasmpath)
     print(f"[*] Done")
@@ -49,19 +58,25 @@ def asm(hasmpath, hbcfile):
     sourceHash = bytes(header["sourceHash"]).hex()
     version = header["version"]
     print(f"[*] Hermes Bytecode [ Source Hash: {sourceHash}, HBC Version: {version} ]")
+    warn_untested(hbco)
 
+    out = io.BytesIO()
+    hbc.dump(hbco, out)
     f = open(hbcfile, "wb")
-    hbc.dump(hbco, f)
+    f.write(out.getvalue())
     f.close()
     print(f"[*] Done")
 
-def main():
-    args = docopt(__doc__, version=f"{metadata.project} {metadata.version}")
-    if args['disasm']:
-        disasm(args['<HBC_FILE>'], args['<HASM_PATH>'])
-    elif args['asm']:
-        asm(args['<HASM_PATH>'], args['<HBC_FILE>'])
-    
+def main(argv=None):
+    args = docopt(__doc__, argv, version=f"{metadata.project} {metadata.version}")
+    try:
+        if args['disasm']:
+            disasm(args['<HBC_FILE>'], args['<HASM_PATH>'])
+        elif args['asm']:
+            asm(args['<HASM_PATH>'], args['<HBC_FILE>'])
+    except (hbc.HBCError, AssertionError, OSError) as error:
+        print(f"[!] {error}", file=sys.stderr)
+        sys.exit(1)
 
 def entry_point():
     """Zero-argument entry point for use with setuptools/distribute."""

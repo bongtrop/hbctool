@@ -1,72 +1,32 @@
-
 from struct import pack, unpack
 
 # File Object
 
 class BitWriter(object):
+    """Writes bytes and bit fields. Bit fields fill each byte from its lowest bit."""
+
     def __init__(self, f):
+        self.out = f
         self.accumulator = 0
         self.bcount = 0
-        self.out = f
         self.write = 0
-        self.remained = 0
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.flush()
-
-    def __del__(self):
-        try:
-            self.flush()
-        except ValueError:   # I/O operation on closed file.
-            pass
-
-    def _writebit(self, bit, remaining=-1):
-        if remaining > -1:
-            self.accumulator |= bit << (remaining - 1)
-        else:
-            self.accumulator |= bit << (7 - self.bcount + self.remained)
-        
-        self.bcount += 1
-
-        if self.bcount == 8:
-            self.flush()
-
-    def _clearbits(self, remaining):
-        self.remained = remaining
-    
-    def _writebyte(self, b):
-        assert not self.bcount, "bcount is not zero."
-        self.out.write(bytes([b]))
-        self.write += 1
-
-    def writebits(self, v, n, remained=False):
-        i = n
-        while i > 0:
-            self._writebit((v & (1 << i-1)) >> (i-1), remaining=(i if remained else -1))
-            i -= 1
-        
-        if remained:
-            self._clearbits(n)
+    def writebits(self, v, n):
+        if v < 0 or v >> n:
+            raise ValueError(f"{v} does not fit in {n} bits")
+        self.accumulator |= v << self.bcount
+        self.bcount += n
+        while self.bcount >= 8:
+            self.out.write(bytes([self.accumulator & 0xff]))
+            self.write += 1
+            self.accumulator >>= 8
+            self.bcount -= 8
 
     def writebytes(self, v, n):
-        while n > 0:
-            self._writebyte(v & 0xff)
-            v = v >> 8
-            n -= 1
-        
-        return v
-
-    def flush(self):
-        self.out.write(bytes([self.accumulator]))
-        self.accumulator = 0
-        self.bcount = 0
-        self.remained = 0
-        self.write += 1
+        self.writeall([(v >> (8 * i)) & 0xff for i in range(n)])
 
     def seek(self, i):
+        assert not self.bcount, "bcount is not zero."
         self.out.seek(i)
         self.write = i
 
@@ -74,93 +34,54 @@ class BitWriter(object):
         return self.write
 
     def pad(self, alignment):
-        assert alignment > 0 and alignment <= 8 and ((alignment & (alignment - 1)) == 0), "Support alignment as many as 8 bytes."
-        l = self.tell()
-        if l % alignment == 0:
-            return
+        self.writeall([0] * (-self.tell() % alignment))
 
-        b = alignment - (l % alignment)
-        self.writeall([0] * (b))
-    
     def writeall(self, bs):
+        assert not self.bcount, "bcount is not zero."
         self.out.write(bytes(bs))
         self.write += len(bs)
 
 class BitReader(object):
+    """Reads bytes and bit fields. Raises EOFError past the end of the file."""
+
     def __init__(self, f):
         self.input = f
         self.accumulator = 0
         self.bcount = 0
         self.read = 0
 
-    def __enter__(self):
-        return self
+    def _read(self, n):
+        a = self.input.read(n)
+        self.read += len(a)
+        if len(a) != n:
+            raise EOFError(f"The file ends at offset {self.read}, {n - len(a)} bytes short.")
+        return a
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        pass
-
-    def _readbit(self, remaining=-1):
-        if not self.bcount:
-            a = self.input.read(1)
-            self.read += 1
-            if a:
-                self.accumulator = ord(a)
-            self.bcount = 8
-
-        if remaining > -1:
-            assert remaining <= self.bcount, f"WTF ({remaining}, {self.bcount})"
-            return (self.accumulator & (1 << remaining-1)) >> remaining-1
-
-        rv = (self.accumulator & (1 << self.bcount-1)) >> self.bcount-1
-        self.bcount -= 1
-        return rv
-
-    def _clearbits(self, remaining):
-        self.bcount -= remaining
-        self.accumulator = self.accumulator >> remaining
-
-    def _readbyte(self):
-        assert not self.bcount, "bcount is not zero."
-        a = self.input.read(1)
-        self.read += 1
-        return ord(a)
-
-    def readbits(self, n, remained=False):
-        v = 0
-        i = n
-        while i > 0:
-            v = (v << 1) | self._readbit(remaining=(i if remained else -1))
-            i -= 1
-        
-        if remained:
-            self._clearbits(n)
-        
+    def readbits(self, n):
+        while self.bcount < n:
+            self.accumulator |= self._read(1)[0] << self.bcount
+            self.bcount += 8
+        v = self.accumulator & ((1 << n) - 1)
+        self.accumulator >>= n
+        self.bcount -= n
         return v
-    
+
     def readbytes(self, n=1):
-        v = 0
-        while n > 0:
-            v = (v << 8) | self._readbyte()
-            n -= 1
-        
-        return v
+        assert not self.bcount, "bcount is not zero."
+        return self._read(n)
 
     def seek(self, i):
         self.input.seek(i)
         self.read = i
-    
+        self.accumulator = 0
+        self.bcount = 0
+
     def tell(self):
         return self.read
-    
-    def pad(self, alignment):
-        assert alignment > 0 and alignment <= 8 and ((alignment & (alignment - 1)) == 0), "Support alignment as many as 8 bytes."
-        l = self.tell()
-        if l % alignment == 0:
-            return
 
-        b = alignment - (l % alignment)
-        self.seek(l + b)
-    
+    def pad(self, alignment):
+        self.seek(self.tell() + -self.tell() % alignment)
+
     def readall(self):
         a = self.input.read()
         self.read += len(a)
@@ -170,54 +91,21 @@ class BitReader(object):
 # Read
 def readuint(f, bits=64, signed=False):
     assert bits % 8 == 0, "Not support"
-    if bits == 8:
-        return f.readbytes(1)
-
-    x = 0
-    s = 0
-    for _ in range(bits//8):
-        b = f.readbytes(1)
-        x |= (b & 0xFF) << s
-        s += 8
-    
-    if signed and (x & (1<<(bits-1))):
-        x = - ((1<<(bits)) - x)
-        
-    if x.bit_length() > bits:
-        print(f"--> Int {x} longer than {bits} bits")
-    return x
+    return int.from_bytes(f.readbytes(bits // 8), "little", signed=signed)
 
 def readint(f, bits=64):
     return readuint(f, bits, signed=True)
 
 def readbits(f, bits=8):
-    x = 0
-    s = 0
-
-    if f.bcount % 8 != 0 and bits >= f.bcount:
-        l = f.bcount
-        b = f.readbits(l)
-        x |= (b & 0xFF) << s
-        s += l
-        bits -= l
-        
-    for _ in range(bits//8):
-        b = f.readbits(8)
-        x |= (b & 0xFF) << s
-        s += 8
-    
-    r = bits % 8
-    if r != 0:
-        b = f.readbits(r, remained=True)
-        x |= (b & ((1 << r) - 1)) << s
-        s+=r
-
-    return x
+    return f.readbits(bits)
 
 def read(f, format):
     type = format[0]
     bits = format[1]
     n = format[2]
+    if type == "uint" and bits == 8 and n != 1:
+        return list(f.readbytes(n))
+
     r = []
     for i in range(n):
         if type == "uint":
@@ -237,42 +125,15 @@ def read(f, format):
 # Write
 def writeuint(f, v, bits=64, signed=False):
     assert bits % 8 == 0, "Not support"
-
-    if signed:
-        v += (1 << bits)
-
-    if bits == 8:
-        f.writebytes(v, 1)
-        return
-
-    s = 0
-    for _ in range(bits//8):
-        f.writebytes(v & 0xff, 1)
-        v = v >> 8
-        s += 8
+    if not signed and (v < 0 or v >> bits):
+        raise ValueError(f"{v} does not fit in {bits} bits")
+    f.writebytes(v, bits // 8)
 
 def writeint(f, v, bits=64):
     return writeuint(f, v, bits, signed=True)
 
 def writebits(f, v, bits=8):
-    s = 0
-    if f.bcount % 8 != 0 and bits >= 8 - f.bcount:
-        l = 8 - f.bcount
-        f.writebits(v & ((1 << l) - 1), l)
-        v = v >> l
-        s += l
-        bits -= l
-        
-    for _ in range(bits//8):
-        f.writebits(v & 0xff, 8)
-        v = v >> 8
-        s += 8
-    
-    r = bits % 8
-    if r != 0:
-        f.writebits(v & ((1 << bits) - 1), r, remained=True)
-        v = v >> r
-        s+=r
+    f.writebits(v, bits)
 
 def write(f, v, format):
     t = format[0]
@@ -281,6 +142,12 @@ def write(f, v, format):
 
     if not isinstance(v, list):
         v = [v]
+    if len(v) != n:
+        raise ValueError(f"expected {n} values, found {len(v)}")
+
+    if t == "uint" and bits == 8:
+        f.writeall(v)
+        return
 
     for i in range(n):
         if t == "uint":
@@ -314,7 +181,7 @@ def to_double(buf):
 # Packing
 
 def from_uint8(val):
-    return [val]
+    return list(pack("<B", val))
 
 def from_uint16(val):
     return list(pack("<H", val))
